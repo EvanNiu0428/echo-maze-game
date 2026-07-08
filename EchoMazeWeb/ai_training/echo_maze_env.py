@@ -270,7 +270,7 @@ class EchoMazeEnv:
     def __init__(self, difficulty: str = "HARD", seed: Optional[int] = None, visible_radius_cells: int = 11):
         self.difficulty = difficulty
         self.visible_radius_cells = visible_radius_cells
-        self.mode = "WATCH"
+        self.mode = "LEVEL"  # Level mode: AI must reach goal (not survival)
         self.goal_pos: Optional[List[float]] = None
         self.reward = 0.0
         self.prev_goal_dist: Optional[float] = None
@@ -449,7 +449,14 @@ class EchoMazeEnv:
             self.emit_ping()
             self.energy -= self.config["pingCost"]
         elif action == "shoot":
+            # 追踪：检查最近的敌人是否在射击线上
+            prev_enemies = len(self.enemies)
             self.shoot()
+            # 如果射击后敌人数量没变 + 冷却已触发 = 未命中
+            if prev_enemies == len(self.enemies) and self.shoot_cooldown == 12:
+                if not hasattr(self, '_missed_shots'):
+                    self._missed_shots = 0
+                self._missed_shots += 1
         elif action == "dash":
             self.dash()
 
@@ -483,6 +490,15 @@ class EchoMazeEnv:
                 self.game_over = True
 
         self.collect_items()
+        # Goal detection — Level mode: reach goal to win
+        if self.goal_pos is not None and not self.won:
+            goal_dist = math.hypot(
+                self.goal_pos[0] - self.player_pos[0],
+                self.goal_pos[1] - self.player_pos[1],
+            )
+            if goal_dist < 30:
+                self.won = True
+                self.score += 500
         gx, gy, _ = self.current_cell()
         self.visit_counts[(gx, gy)] += 1
         # Compute reward after all state updates
@@ -547,6 +563,13 @@ class EchoMazeEnv:
             self.last_kill_reward = round(kill_bonus, 3)
             self.reward += kill_bonus
         self._kills_this_step = 0
+
+        # 2b. MISS PENALTY: 射击未命中惩罚
+        missed = getattr(self, '_missed_shots', 0)
+        if missed > 0:
+            miss_penalty = min(missed * 2.0, 6.0)  # 每次未命中 -2.0，最多 -6.0
+            self.reward -= miss_penalty
+            self._missed_shots = 0
 
         # 3. PING REWARD: reward well-timed pings
         # Good ping = reveals enemies or items, or used after long silence
@@ -739,44 +762,125 @@ def state_to_features(state: Dict[str, Any]) -> List[float]:
     return features
 
 
-def enemy_in_shot_corridor(env: EchoMazeEnv, enemy: Dict[str, float]) -> bool:
+def enemy_in_shot_corridor(env: EchoMazeEnv, enemy: Dict[str, float]) -> Tuple[bool, float]:
+    """判断敌人是否在射击走廊内。返回 (可命中, 命中置信度 0~1)。"""
     dx = enemy["rel"][0]
     dy = enemy["rel"][1]
     dist = enemy["dist"]
     if dist > 420:
-        return False
+        return False, 0.0
     aim_x, aim_y = env.last_move_dir
     aim_len = math.hypot(aim_x, aim_y) or 1.0
     aim_x /= aim_len
     aim_y /= aim_len
     dot = (dx * aim_x + dy * aim_y) / max(dist, 1.0)
     perpendicular = abs(dx * -aim_y + dy * aim_x)
-    return dot > 0.72 and perpendicular < 36
+    # 更严格的条件: dot>0.85（近乎直对）, perpendicular<30（偏离小）
+    if dot > 0.85 and perpendicular < 30:
+        return True, dot  # 高置信度
+    elif dot > 0.72 and perpendicular < 36:
+        return True, dot * 0.7  # 中等置信度
+    return False, 0.0
+
+
+def will_bullet_hit_enemy(env: EchoMazeEnv, enemy: Dict[str, float]) -> Tuple[bool, float]:
+    """模拟弹道：判断子弹沿 last_move_dir 射击是否会命中该敌人。
+    考虑反弹——沿4个方向搜索直到反弹次数耗尽。
+    返回 (是否命中, 预测飞行距离)。"""
+    bullet_x = env.player_pos[0]
+    bullet_y = env.player_pos[1]
+    bx, by = env.last_move_dir
+    length = math.hypot(bx, by) or 1.0
+    vx = bx / length * 8  # 简化的子弹速度
+    vy = by / length * 8
+    bounces = 6
+    total_dist = 0.0
+    max_dist = 800.0
+
+    ex = enemy["pos"][0] if "pos" in enemy else env.player_pos[0] + enemy["rel"][0]
+    ey = enemy["pos"][1] if "pos" in enemy else env.player_pos[1] + enemy["rel"][1]
+
+    while bounces >= 0 and total_dist < max_dist:
+        # 检查是否经过敌人附近（20px命中距离）
+        # 简化为: 检查子弹路径到敌人的最近距离
+        to_enemy = [ex - bullet_x, ey - bullet_y]
+        along = (to_enemy[0] * vx + to_enemy[1] * vy) / (vx**2 + vy**2)
+        along = max(0, along)
+        closest_x = bullet_x + vx * along
+        closest_y = bullet_y + vy * along
+        closest_dist = math.hypot(ex - closest_x, ey - closest_y)
+
+        if closest_dist < 20:
+            return True, total_dist + along * math.hypot(vx, vy)
+
+        # 前进到墙边
+        # 简化的碰撞检测
+        test_dist = min(400.0, max_dist - total_dist)
+        test_x = bullet_x + vx * test_dist / math.hypot(vx, vy)
+        test_y = bullet_y + vy * test_dist / math.hypot(vx, vy)
+
+        gx = floor_div(test_x, CELL_SIZE)
+        gy = floor_div(test_y, CELL_SIZE)
+        lx = gx % CHUNK_SIZE
+        ly = gy % CHUNK_SIZE
+        cell = env.get_chunk(gx, gy).cells.get((lx, ly))
+        walls = cell["walls"] if cell else [False]*4
+
+        if walls[0] and test_y < gx * CELL_SIZE:
+            vy *= -1; bounces -= 1
+        elif walls[2] and test_y > gy * CELL_SIZE + CELL_SIZE:
+            vy *= -1; bounces -= 1
+        elif walls[3] and test_x < gx * CELL_SIZE:
+            vx *= -1; bounces -= 1
+        elif walls[1] and test_x > gx * CELL_SIZE + CELL_SIZE:
+            vx *= -1; bounces -= 1
+        else:
+            total_dist += test_dist
+            bullet_x = test_x
+            bullet_y = test_y
+
+    return False, total_dist
 
 
 def expert_action(env: EchoMazeEnv) -> str:
+    """优化后的专家决策: 只有确信命中才开枪，未命中会受惩罚"""
     if env.game_over or env.won:
         return "none"
 
     enemies = env.sorted_enemies()
     nearest = enemies[0] if enemies else None
 
-    # SHOOT: high priority when enemy is in shot corridor
-    if nearest and env.shoot_cooldown <= 0 and enemy_in_shot_corridor(env, nearest):
-        return "shoot"
+    # 🎯 SHOOT: 弹道预测——只有确信命中才开枪
+    if nearest and env.shoot_cooldown <= 0:
+        # 方法1: 快速角度判断
+        can_hit, confidence = enemy_in_shot_corridor(env, nearest)
+        if can_hit and confidence >= 0.7:
+            return "shoot"  # 高置信度射击
+        # 方法2: 近距离盲射（>80% 命中可能）
+        if nearest["dist"] < 80:
+            return "shoot"
+        # 未命中惩罚：如果之前射击了但没命中，记录
+        if hasattr(env, '_missed_shots'):
+            env._missed_shots += 1
+        else:
+            env._missed_shots = 0
 
-    # PING: smart usage - when many enemies near, or not pinged for a while with low visibility
-    should_ping = False
-    if env.energy > 25 and len(env.pings) == 0:
-        if nearest and nearest["dist"] < 350:
-            # Enemy close but not in shot corridor - ping to track
-            should_ping = True
-        elif env.steps_since_ping > 120:
-            # Long time since last ping - explore
-            should_ping = True
-    if should_ping:
-        return "ping"
+    # DASH: 敌人极近且有能量 → 冲刺逃逸
+    if nearest and nearest["dist"] < 90 and env.dash_cooldown <= 0 and env.energy > 40:
+        # 向远离敌人的方向冲刺
+        if nearest["dist"] > 0:
+            env.last_move_dir = [-(nearest["rel"][0]) / nearest["dist"], -(nearest["rel"][1]) / nearest["dist"]]
+        return "dash"
 
+    # PING: 智能使用探测
+    if env.energy > 30 and len(env.pings) == 0:
+        nearby_enemy_count = sum(1 for e in enemies if e["dist"] < env.config["pingRadius"])
+        if nearby_enemy_count >= 2:
+            return "ping"  # 多个敌人 → 探测追踪
+        if env.steps_since_ping > 100:
+            return "ping"  # 太久没探测 → 刷新视野
+
+    # 移动决策: 评分每个可行方向
     gx, gy, cell = env.current_cell()
     walls = cell["walls"]
     candidates = []
@@ -788,55 +892,44 @@ def expert_action(env: EchoMazeEnv) -> str:
         test_y = env.player_pos[1] + dy * CELL_SIZE
         score = 0.0
 
-        # GOAL GUIDANCE: heavy bias toward goal
+        # 🎯 目标引导 (最高权重)
         if env.goal_pos is not None:
             goal_dx = env.goal_pos[0] - test_x
             goal_dy = env.goal_pos[1] - test_y
             goal_dist = math.hypot(goal_dx, goal_dy)
-            # Closer to goal = much higher score
-            score += 2000.0 / max(goal_dist, 1.0)
+            score += 5000.0 / max(goal_dist, 1.0)  # 提高至5000
 
-        # ENEMY AVOIDANCE: stay away from enemies
+        # 🛡️ 敌人规避
         if enemies:
-            min_enemy_dist = min(
-                math.hypot(e["pos"][0] - test_x, e["pos"][1] - test_y) for e in enemies
-            )
-            score += min_enemy_dist * (2.4 if nearest and nearest["dist"] < 300 else 0.45)
-            if nearest and nearest["dist"] < 160:
-                score += min_enemy_dist * 1.6
+            min_enemy_dist = min(math.hypot(e["pos"][0] - test_x, e["pos"][1] - test_y) for e in enemies)
+            score += min_enemy_dist * (3.0 if nearest and nearest["dist"] < 250 else 0.5)
+            if nearest and nearest["dist"] < 150:
+                score += min_enemy_dist * 2.0  # 很近时加倍规避
 
-        # VISIT PENALTY: encourage exploring new cells
+        # 🔍 探索奖励（减少重复走同一条路）
         visit_penalty = env.visit_counts.get((gx + dx, gy + dy), 0)
-        score += 120.0 / (1 + visit_penalty)
+        score += 100.0 / (1 + visit_penalty)
 
-        # MOMENTUM: prefer continuing in same direction
-        score += (dx * env.last_move_dir[0] + dy * env.last_move_dir[1]) * 18.0
+        # 🏃 惯性（继续走同一方向）
+        score += (dx * env.last_move_dir[0] + dy * env.last_move_dir[1]) * 25.0
 
-        # ITEM ATTRACTION: when energy low, bias toward items
-        if env.energy < 75:
-            for item in env.nearby_items(limit=4):
+        # 💎 道具吸引（能量低时）
+        if env.energy < 60:
+            for item in env.nearby_items(limit=3):
                 item_dx, item_dy = item["rel"]
                 item_x = env.player_pos[0] + item_dx
                 item_y = env.player_pos[1] + item_dy
-                score -= 0.2 * math.hypot(item_x - test_x, item_y - test_y)
+                score -= 0.3 * math.hypot(item_x - test_x, item_y - test_y)
 
-        # Small random noise for diversity
-        score += random.random() * 10.0
+        # 🎲 随机小幅波动（确保多样性）
+        score += random.random() * 8.0
         candidates.append((score, action))
 
     if not candidates:
         return "none"
 
     candidates.sort(reverse=True)
-    best_action = candidates[0][1]
-
-    # DASH: use when enemy is very close and we're moving in a safe direction
-    if nearest and nearest["dist"] < 115 and env.dash_cooldown <= 0 and env.energy > 45:
-        best_dx, best_dy = DIRS[DIR_NAMES.index(best_action)]
-        if best_dx * env.last_move_dir[0] + best_dy * env.last_move_dir[1] > 0.75:
-            return "dash"
-
-    return best_action
+    return candidates[0][1]
 
 
 def write_jsonl(path: str, rows: Iterable[Dict[str, Any]]) -> None:
