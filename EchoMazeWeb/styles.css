@@ -6,10 +6,6 @@ html, body {
   color: #eefaff;
   font-family: Inter, system-ui, sans-serif;
   overflow: hidden;
-  touch-action: none;
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
 }
 #game-container {
   position: relative;
@@ -21,103 +17,6 @@ canvas {
   height: 100%;
   display: block;
   background: #050608;
-  touch-action: none;
-}
-
-/* ─── Rotate Overlay ─── */
-#rotate-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.85);
-  z-index: 500;
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-}
-#rotate-overlay.show {
-  display: flex;
-}
-#rotate-icon {
-  font-size: 64px;
-  animation: rotateHint 2s ease-in-out infinite;
-}
-@keyframes rotateHint {
-  0%, 100% { transform: rotate(0deg); }
-  50% { transform: rotate(90deg); }
-}
-#rotate-text {
-  font-size: 20px;
-  color: #58c4dd;
-  font-weight: bold;
-}
-#rotate-dismiss {
-  margin-top: 12px;
-  padding: 10px 24px;
-  border-radius: 8px;
-  border: 1px solid #3a8fa8;
-  background: rgba(88, 196, 221, 0.1);
-  color: #58c4dd;
-  font-size: 14px;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-#rotate-dismiss:hover, #rotate-dismiss:active {
-  background: rgba(88, 196, 221, 0.2);
-}
-
-/* ─── Control Mode Switcher (menu top-left) ─── */
-#control-switcher {
-  position: fixed;
-  top: 16px;
-  left: 16px;
-  display: flex;
-  gap: 0;
-  z-index: 100;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid #1e2640;
-}
-#control-switcher .mode-btn {
-  padding: 8px 16px;
-  border: none;
-  background: rgba(13, 18, 32, 0.85);
-  color: #5a6070;
-  font-size: 13px;
-  font-weight: bold;
-  cursor: pointer;
-  transition: background 0.2s, color 0.2s;
-}
-#control-switcher .mode-btn.active {
-  background: rgba(88, 196, 221, 0.15);
-  color: #58c4dd;
-}
-#control-switcher .mode-btn:active {
-  background: rgba(88, 196, 221, 0.25);
-}
-
-/* ─── In-game toggle button (top-left during play) ─── */
-#ingame-ctrl-toggle {
-  position: fixed;
-  top: 16px;
-  left: 16px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1.5px solid #3a8fa8;
-  background: rgba(13, 18, 32, 0.7);
-  color: #58c4dd;
-  font-size: 18px;
-  cursor: pointer;
-  z-index: 100;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.2s;
-}
-#ingame-ctrl-toggle:active {
-  background: rgba(88, 196, 221, 0.2);
 }
 
 /* ─── Help Button ─── */
@@ -157,7 +56,7 @@ canvas {
 }
 
 #help-modal {
-  width: min(520px, 95vw);
+  width: min(520px, 90vw);
   max-height: 82vh;
   background: #0d1220;
   border: 1px solid #1e2640;
@@ -239,4 +138,261 @@ canvas {
   text-align: center;
   line-height: 1.5;
   vertical-align: 1px;
+}
+
+/* ═══════════════════════════════════════════════
+   Touch Controls — hidden on desktop by default
+   ═══════════════════════════════════════════════ */
+#touch-controls {
+  display: none; /* shown by JS on touch devices */
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+}
+#touch-controls > * {
+  pointer-events: auto;
+}
+
+/* ─── Virtual Joystick ─── */
+#joystick-zone {
+  position: fixed;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#joystick-base {
+  --js-size: 140px;
+  width: var(--js-size);
+  height: var(--js-size);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(88,196,221,0.08) 0%, rgba(13,18,32,0.55) 60%);
+  border: 2px solid rgba(88,196,221,0.25);
+  position: relative;
+  transition: border-color 0.2s, background 0.2s;
+}
+#joystick-base.active {
+  border-color: rgba(88,196,221,0.55);
+  background: radial-gradient(circle, rgba(88,196,221,0.14) 0%, rgba(13,18,32,0.7) 60%);
+}
+#joystick-thumb {
+  --thumb-size: 60px;
+  width: var(--thumb-size);
+  height: var(--thumb-size);
+  border-radius: 50%;
+  background: radial-gradient(circle at 45% 40%, rgba(0,229,255,0.5), rgba(0,180,210,0.3));
+  border: 2px solid rgba(0,229,255,0.45);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  transition: width 0.15s, height 0.15s;
+  box-shadow: 0 0 18px rgba(0,229,255,0.2);
+  pointer-events: none;
+}
+#joystick-base.active #joystick-thumb {
+  box-shadow: 0 0 28px rgba(0,229,255,0.35);
+}
+
+/* ─── Action Buttons (right side) ─── */
+#action-buttons {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.touch-btn {
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.18);
+  background: rgba(13,18,32,0.7);
+  color: #e0e6f0;
+  font-weight: bold;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s, background 0.12s, border-color 0.12s, box-shadow 0.12s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+}
+.touch-btn:active,
+.touch-btn.pressed {
+  transform: scale(0.88);
+  border-color: rgba(255,255,255,0.45);
+}
+.touch-btn-ping {
+  border-color: rgba(0,255,150,0.35);
+  color: #00ff96;
+}
+.touch-btn-ping.pressed {
+  background: rgba(0,255,150,0.2);
+  border-color: rgba(0,255,150,0.65);
+  box-shadow: 0 0 24px rgba(0,255,150,0.3);
+}
+.touch-btn-dash {
+  border-color: rgba(255,215,0,0.35);
+  color: #ffd700;
+}
+.touch-btn-dash.pressed {
+  background: rgba(255,215,0,0.2);
+  border-color: rgba(255,215,0,0.65);
+  box-shadow: 0 0 24px rgba(255,215,0,0.3);
+}
+.touch-btn-shoot {
+  border-color: rgba(255,255,150,0.35);
+  color: #ffff96;
+}
+.touch-btn-shoot.pressed {
+  background: rgba(255,255,150,0.2);
+  border-color: rgba(255,255,150,0.65);
+  box-shadow: 0 0 24px rgba(255,255,150,0.3);
+}
+
+/* ─── Item Buttons (bottom right) ─── */
+#item-buttons {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.touch-item-btn {
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.1);
+  background: rgba(13,18,32,0.6);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s, background 0.12s, border-color 0.12s, box-shadow 0.12s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  opacity: 0.4;
+}
+.touch-item-btn:active {
+  transform: scale(0.85);
+}
+.touch-item-btn.has-item {
+  opacity: 1;
+  border-color: rgba(88,196,221,0.4);
+  background: rgba(13,18,32,0.75);
+}
+.touch-item-btn.item-active {
+  border-color: rgba(255,255,255,0.6);
+  box-shadow: 0 0 18px currentColor;
+  opacity: 1;
+}
+/* Per-item active colors (applied via data-item) */
+.touch-item-btn[data-item="shield"].item-active {
+  border-color: rgba(0,191,255,0.7);
+  background: rgba(0,191,255,0.18);
+  box-shadow: 0 0 20px rgba(0,191,255,0.4);
+}
+.touch-item-btn[data-item="scatter"].item-active {
+  border-color: rgba(255,136,0,0.7);
+  background: rgba(255,136,0,0.18);
+  box-shadow: 0 0 20px rgba(255,136,0,0.4);
+}
+.touch-item-btn[data-item="boost"].item-active {
+  border-color: rgba(255,221,0,0.7);
+  background: rgba(255,221,0,0.18);
+  box-shadow: 0 0 20px rgba(255,221,0,0.4);
+}
+.touch-item-btn[data-item="teleport"].item-active {
+  border-color: rgba(204,68,255,0.7);
+  background: rgba(204,68,255,0.18);
+  box-shadow: 0 0 20px rgba(204,68,255,0.4);
+}
+
+/* ─── Pause Button (top-left) ─── */
+#touch-pause-btn {
+  position: fixed;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255,255,255,0.2);
+  background: rgba(13,18,32,0.65);
+  color: #e0e6f0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.12s, border-color 0.12s, transform 0.08s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 55;
+  touch-action: manipulation;
+}
+#touch-pause-btn:active {
+  background: rgba(88,196,221,0.15);
+  border-color: rgba(88,196,221,0.5);
+  transform: scale(0.9);
+}
+
+/* ─── Screen Size Adaptations ─── */
+/* Phones in portrait */
+@media (max-width: 480px) and (orientation: portrait) {
+  #joystick-zone {
+    bottom: 4% !important;
+    left: 2% !important;
+  }
+  #action-buttons {
+    right: 3% !important;
+  }
+  #item-buttons {
+    right: 3% !important;
+    bottom: 2% !important;
+  }
+  #touch-pause-btn {
+    top: 8px !important;
+    left: 8px !important;
+  }
+}
+
+/* Phones in landscape */
+@media (max-height: 480px) and (orientation: landscape) {
+  #joystick-zone {
+    bottom: 3% !important;
+    left: 2% !important;
+  }
+  #action-buttons {
+    right: 2% !important;
+    bottom: 18% !important;
+  }
+  #item-buttons {
+    flex-direction: row !important;
+    right: 2% !important;
+    bottom: 2% !important;
+  }
+  #touch-pause-btn {
+    top: 6px !important;
+    left: 6px !important;
+  }
+}
+
+/* Tablets / larger touch screens */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .touch-btn {
+    border-width: 2.5px;
+  }
+  #joystick-base {
+    border-width: 2.5px;
+  }
+}
+
+/* Prevent text selection / long-press menus on game elements */
+#game-canvas,
+#joystick-zone,
+#action-buttons,
+#item-buttons,
+#touch-pause-btn,
+.touch-btn,
+.touch-item-btn {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
